@@ -1,0 +1,3 @@
+#!/usr/bin/env Rscript
+status <- mirnaTherapeutics::cli_main(commandArgs(trailingOnly = TRUE))
+quit(status = as.integer(status), save = "no")

@@ -1,0 +1,10 @@
+bibentry(
+  "Manual",
+  title = "mirnaTherapeutics: miRNA Therapeutic Selection Pipeline",
+  author = person("Luke", "Golby"),
+  year = format(Sys.Date(), "%Y"),
+  note = paste("R package version", meta$Version),
+  textVersion = paste0("Golby L (", format(Sys.Date(), "%Y"),
+                       "). mirnaTherapeutics: miRNA Therapeutic Selection Pipeline. R package version ",
+                       meta$Version, ".")
+)

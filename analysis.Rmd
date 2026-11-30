@@ -1,0 +1,578 @@
+---
+title: "Tutorial: selecting miRNA-replacement candidates for colorectal cancer"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    df_print: paged
+params:
+  data_dir: "crc_tutorial/data"        # reference + intermediate files
+  out_dir: "crc_tutorial/results"      # result tables
+  download_dbdemc: true                # fetch dbDEMC automatically if missing
+  cgc_file: ""                         # path to the COSMIC Cancer Gene Census file you downloaded
+  run_kegg: true                       # KEGG enrichment queries the KEGG web service
+  recompute_survival: false            # download TCGA and recompute survival (optional)
+  gdc_dir: "~/GDCdata_CRC"             # TCGA download cache (keep outside cloud-synced folders)
+---
+
+```{css, echo = FALSE}
+.download, .network {
+  border-left: 6px solid; padding: 0.6em 1em; margin: 1em 0; border-radius: 4px;
+}
+.download { border-color: #d9822b; background: #fdf3e7; }
+.network  { border-color: #2b7bd9; background: #e9f1fc; }
+.download > p:first-child, .network > p:first-child { font-weight: bold; }
+```
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(message = TRUE, warning = TRUE, comment = "#>")
+```
+
+This tutorial runs the whole `mirnaTherapeutics` pipeline for **colorectal
+cancer**, step by step, and looks at what each step produces. By the end you
+will have a ranked list of miRNAs that are consistently lost in colorectal
+tumours and whose restoration is predicted to be therapeutically useful.
+
+Two kinds of boxes mark the places where the tutorial reaches outside R:
+
+::: download
+External data: download required
+
+Orange boxes mark data you have to obtain yourself. Some files can be
+downloaded by the code in the box. Others need a manual step (for example, a
+login) and have written instructions instead.
+:::
+
+::: network
+Network access
+
+Blue boxes mark steps that query an online service while they run. They need
+an internet connection, and they can be slow.
+:::
+
+To knit this file with different settings, change the `params` in the header,
+or pass them to `rmarkdown::render()`:
+
+```r
+rmarkdown::render("analysis.Rmd",
+                  params = list(cgc_file = "~/Downloads/Cosmic_CancerGeneCensus.tsv.gz"))
+```
+
+# 1. Setup
+
+## Install the package
+
+If you have not installed the package yet, follow the instructions in the
+README. In short:
+
+```r
+install.packages("BiocManager")
+BiocManager::install(c("clusterProfiler", "org.Hs.eg.db", "AnnotationDbi",
+                       "multiMiR", "TCGAbiolinks"))
+remotes::install_github("RBGOLab/mirnaTherapeutics", dependencies = TRUE)
+```
+
+## Load the package and create the working folders
+
+```{r load}
+library(mirnaTherapeutics)
+
+# When knitting, `params` comes from the header. When running chunks one at a
+# time in RStudio it does not exist, so read it from the header here. To change
+# a setting interactively, edit the header and run this chunk again.
+if (!exists("params")) params <- rmarkdown::yaml_front_matter("analysis.Rmd")$params
+
+data_dir <- params$data_dir
+out_dir  <- params$out_dir
+for (d in file.path(data_dir, c("reference/dbDEMC", "input", "processed")))
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+```
+
+The pipeline expects this layout under `data_dir`. You supply the files in
+`reference/` and `input/`, and the pipeline writes `processed/`.
+
+```
+data/
+  reference/
+    dbDEMC/                  dbDEMC_MiRExpAll.tsv, dbDEMC_experiments.tsv, dbDEMC_datasets.tsv
+    cosmic_cgc_oncogenes.txt, cosmic_cgc_tumor_suppressors.txt
+  input/
+    COAD_expression.csv      tumour-vs-normal gene expression
+  processed/                 written by the pipeline
+```
+
+## The colorectal configuration
+
+Each cancer type is described by a small configuration. The colorectal one
+names the dbDEMC cancer types to pool, the expression table, the TCGA projects and
+the hallmark set used for scoring.
+
+```{r config}
+cfg <- load_config("colorectal")
+str(cfg[c("tissue", "dbdemc_cancer_types", "oncodb_table", "tcga_projects",
+          "hallmark_preset", "candidates")])
+```
+
+The thresholds used by every step are in the same object:
+
+```{r params}
+str(cfg[c("stage1", "stage3", "score")])
+```
+
+# 2. Get the reference data
+
+The pipeline needs three external resources. One step also uses a fourth,
+which is optional for colorectal cancer. Cancer hallmark gene sets are bundled
+with the package, so you do not need to download them.
+
+| Resource | Used by | How to get it |
+|---|---|---|
+| dbDEMC 3.0 | Stage 1 | Downloaded by the code below |
+| Tumour-vs-normal gene expression (e.g. OncoDB COAD) | Stage 3, restoration | Any differential expression list in the required format |
+| COSMIC Cancer Gene Census | Restoration | Manual download (free account) |
+| TCGA-COAD/READ miRNA-seq | Survival (optional) | Downloaded by the code in section 9 |
+
+## 2.1 dbDEMC: differentially expressed miRNAs in cancer
+
+::: download
+External data: dbDEMC 3.0 (about 27 MB, no login)
+
+[dbDEMC](https://www.biosino.org/dbDEMC/download) collects tumour-vs-normal
+miRNA expression results from hundreds of public datasets. The chunk below
+downloads the three tables the pipeline needs into
+`<data_dir>/reference/dbDEMC/` and skips any that are already there.
+
+To download them by hand instead, open the dbDEMC download page and save:
+
+- *miRExpAll* as `dbDEMC_MiRExpAll.tsv`
+- *experiments* as `dbDEMC_experiments.tsv`
+- *datasets* as `dbDEMC_datasets.tsv`
+:::
+
+```{r download-dbdemc}
+dbdemc <- c(dbDEMC_MiRExpAll.tsv   = "MiRExpAll",
+            dbDEMC_experiments.tsv = "experiments",
+            dbDEMC_datasets.tsv    = "datasets")
+options(timeout = max(600, getOption("timeout")))
+for (f in names(dbdemc)) {
+  dest <- file.path(data_dir, "reference", "dbDEMC", f)
+  if (file.exists(dest)) {
+    message("Already present: ", f)
+  } else if (isTRUE(params$download_dbdemc)) {
+    download.file(paste0("https://www.biosino.org/dbDEMC/download/", dbdemc[[f]]),
+                  dest, mode = "wb")
+  } else {
+    message("Missing (download_dbdemc is false): ", f)
+  }
+}
+```
+
+## 2.2 Tumour-vs-normal gene expression
+
+::: download
+External data: a differential gene expression table for colorectal cancer (manual)
+
+Stage 3 uses a tumour-vs-normal gene expression table to keep only targets
+that are expressed in the tumour, and the restoration step uses it to weight
+targets by how dysregulated they are.
+
+**Any differential gene expression list for colorectal tumour vs normal tissue
+will work**, as long as it is in the format below. For our analysis we used the
+COAD (colon adenocarcinoma) table downloaded from [OncoDB](https://oncodb.org/),
+which compares TCGA tumour RNA-seq with normal tissue.
+
+Save the table as `<data_dir>/input/COAD_expression.csv`: a comma-separated
+file with a header row and one row per gene. The pipeline reads the columns
+**by position**, so the header names do not matter, but there must be exactly
+these five columns, in this order:
+
+| # | Content | Example header | Example value |
+|---|---|---|---|
+| 1 | Gene symbol (HGNC) | `Gene` | `AQP8` |
+| 2 | FDR-adjusted p-value | `FDRAdjustedP-value` | `5.10E-07` |
+| 3 | Median expression in tumour samples | `CancerSampleMed` | `1.1` |
+| 4 | Median expression in normal samples | `NormalSampleMed` | `1601.7` |
+| 5 | log2 fold change, tumour vs normal (signed) | `log2FC` | `-10.54` |
+
+Notes:
+
+- Stage 3 keeps targets with a tumour median of at least
+  `r cfg$stage3$min_median` (column 3). That cut-off suits the OncoDB scale,
+  where values are floored at 1. If your expression values are on a different
+  scale, change `stage3: min_median` with a `--config` file or `load_config()`.
+- Censored p-values such as `q<=9.5e-20` (as OncoDB reports its smallest
+  values) are fine: `parse_oncodb_fdr()` reads them correctly.
+- To use a different file name, change `oncodb_table` in the tissue
+  configuration.
+:::
+
+This chunk checks the file once you have saved it:
+
+```{r check-oncodb}
+oncodb_file <- file.path(data_dir, "input", cfg$oncodb_table)
+if (file.exists(oncodb_file)) {
+  oncodb <- read.csv(oncodb_file, check.names = FALSE)
+  stopifnot(ncol(oncodb) == 5)
+  head(oncodb)
+} else {
+  message("Not found yet: ", oncodb_file, " (see the instructions above)")
+}
+```
+
+## 2.3 COSMIC Cancer Gene Census: oncogenes and tumour suppressors
+
+::: download
+External data: COSMIC Cancer Gene Census (manual, free account)
+
+The restoration step asks whether a miRNA's targets are mostly oncogenes (good
+to switch off) or mostly tumour suppressors (bad to switch off). The labels
+come from the [Cancer Gene Census](https://cancer.sanger.ac.uk/census) (CGC).
+COSMIC's licence does not allow the package to bundle them.
+
+1. Register for a free academic account at
+   <https://cancer.sanger.ac.uk/cosmic/register> and log in. Commercial users
+   get COSMIC data through QIAGEN instead.
+2. Go to <https://cancer.sanger.ac.uk/cosmic/download/>, choose the latest
+   release and the product **Cancer Gene Census**, then click the file name
+   and choose **Download in Browser**.
+3. You will get a `.tar` archive. Extract it, for example with
+   `tar -xf <file>.tar`. It contains the Census table (a gzipped tab-separated
+   file) and a readme.
+4. Set the `cgc_file` parameter to the path of that table (`.tsv`,
+   `.tsv.gz` or, for older releases, `.csv`).
+
+The next chunk turns the Census table into the two gene lists the pipeline
+reads. It takes the gene symbol column and the role-in-cancer column. A gene
+whose role includes both "oncogene" and "TSG" goes into both lists.
+:::
+
+```{r cgc-lists}
+onco_file <- file.path(data_dir, "reference", "cosmic_cgc_oncogenes.txt")
+tsg_file  <- file.path(data_dir, "reference", "cosmic_cgc_tumor_suppressors.txt")
+
+if (!nzchar(params$cgc_file)) {
+  if (all(file.exists(c(onco_file, tsg_file)))) {
+    message("cgc_file is not set: using the gene lists already in ", dirname(onco_file))
+  } else {
+    message("cgc_file is not set and the gene lists are missing: follow the steps above.")
+  }
+} else {
+  cgc_path <- path.expand(params$cgc_file)
+  cgc <- if (grepl("\\.csv(\\.gz)?$", cgc_path)) {
+    read.csv(cgc_path, check.names = FALSE)
+  } else {
+    read.delim(cgc_path, check.names = FALSE, quote = "")
+  }
+
+  # Column names differ between COSMIC releases ("Gene Symbol" / "GENE_SYMBOL",
+  # "Role in Cancer" / "ROLE_IN_CANCER"), so match them loosely.
+  sym_col  <- grep("symbol", names(cgc), ignore.case = TRUE, value = TRUE)[1]
+  role_col <- grep("role",   names(cgc), ignore.case = TRUE, value = TRUE)[1]
+  stopifnot(!is.na(sym_col), !is.na(role_col))
+
+  role <- tolower(cgc[[role_col]])
+  onco <- sort(unique(cgc[[sym_col]][grepl("oncogene", role)]))
+  tsg  <- sort(unique(cgc[[sym_col]][grepl("tsg", role)]))
+
+  writeLines(paste(onco, collapse = ", "), onco_file)
+  writeLines(paste(tsg, collapse = ", "), tsg_file)
+  print(c(oncogenes = length(onco), tumour_suppressors = length(tsg)))
+}
+```
+
+## 2.4 Check that everything is in place
+
+`check_data()` lists each required file and whether it exists. Any file marked
+`FALSE` must be fixed before the step that uses it.
+
+```{r check-data}
+check_data(data_dir, cfg = cfg)
+```
+
+```{r guard, include = FALSE}
+# Stop knitting here, with a clear message, if the reference data is incomplete.
+have <- file.exists(c(
+  file.path(data_dir, "reference", "dbDEMC",
+            c("dbDEMC_MiRExpAll.tsv", "dbDEMC_experiments.tsv", "dbDEMC_datasets.tsv")),
+  file.path(data_dir, "input", cfg$oncodb_table),
+  file.path(data_dir, "reference",
+            c("cosmic_cgc_oncogenes.txt", "cosmic_cgc_tumor_suppressors.txt"))))
+if (!all(have))
+  stop("Reference data is incomplete: follow section 2, then knit again.", call. = FALSE)
+```
+
+# 3. Stage 1: find miRNAs that are consistently lost in tumours
+
+A replacement therapy restores a miRNA that the tumour has lost. Stage 1
+therefore looks for miRNAs that are **down-regulated in colorectal tumours
+compared with normal tissue, consistently across independent studies**.
+
+The step:
+
+1. keeps human "cancer vs normal" experiments on tissue (not cell lines), and
+   uses one experiment per dataset (the largest), so that each independent
+   study gets one vote;
+2. combines the evidence across datasets with Stouffer's method (weighted by
+   sample size) and corrects for multiple testing (Benjamini-Hochberg);
+3. keeps miRNAs that were measured in at least two independent datasets, have
+   a combined FDR below 0.05 and a median log2 fold change below -1, and are
+   significantly down in at least as many datasets as they are up (the
+   direction-consensus check, which removes miRNAs that are up in tumours).
+
+```{r stage1}
+s1 <- stage1_build_de_mirnas(cfg, data_dir, out_dir)
+```
+
+The candidate pool, strongest evidence first:
+
+```{r stage1-pool}
+pool <- s1$gated
+pool[order(pool$combined_fdr),
+     c("miRNA", "n_datasets", "n_sig_down", "n_sig_up", "median_lfc", "combined_fdr")]
+```
+
+Experiments that were not used, and why:
+
+```{r stage1-excluded}
+table(s1$excluded$exclusion_reason)
+```
+
+# 4. Stage 2: experimentally validated targets
+
+A miRNA acts by repressing its target mRNAs. Stage 2 collects targets with
+experimental support (from miRecords and miRTarBase) for every miRNA in the
+pool, using the `multiMiR` package.
+
+::: network
+Network access: multiMiR
+
+`stage2_targets()` queries the multiMiR web server, in chunks of
+`r cfg$stage2$chunk` miRNAs. For about 150 miRNAs this can take 10 to 30
+minutes. Each chunk is cached in `<data_dir>/processed/target_cache/`, so an
+interrupted run resumes where it stopped and a re-knit reuses the results. Set
+`live = FALSE` to work from the cache only.
+:::
+
+```{r stage2}
+targets <- stage2_targets(cfg, data_dir, live = TRUE)
+```
+
+```{r stage2-summary}
+c(interactions = nrow(targets),
+  miRNAs       = length(unique(targets$mature_mirna_id)),
+  genes        = length(unique(targets$target_symbol)))
+table(targets$database)
+```
+
+# 5. Stage 3: keep targets that are expressed in the tumour
+
+Restoring a miRNA can only matter through targets that are actually present
+in the tumour. Stage 3 joins the targets to the expression table and keeps those
+with a median tumour expression of at least `r cfg$stage3$min_median`.
+
+```{r stage3}
+expressed <- stage3_expression_filter(cfg, data_dir)
+```
+
+How many expressed targets each miRNA keeps:
+
+```{r stage3-per-mirna}
+sort(table(expressed$mature_mirna_id), decreasing = TRUE)[1:15]
+```
+
+# 6. Stage 4: cancer hallmark enrichment
+
+Stage 4 asks, for each miRNA, whether its expressed targets are
+over-represented in the cancer hallmark gene sets (sustained proliferation,
+resisting cell death, invasion and so on). The gene sets come from the
+consensus cancer-hallmark gene set of Menyhart et al. (2025)[^menyhart] and are
+bundled with the package:
+
+```{r hallmark-sets}
+hallmark_gmt_path()
+CANCER_HALLMARK_PRESETS[[cfg$hallmark_preset]]
+```
+
+```{r stage4}
+enrichment <- stage4_hallmarks(cfg, data_dir, out_dir)
+```
+
+The strongest miRNA-hallmark associations:
+
+```{r stage4-top}
+top <- enrichment[order(enrichment$p.adjust), ]
+head(top[, c("miRNA", "Description", "Count", "FoldEnrichment", "p.adjust")], 15)
+```
+
+# 7. Restoration direction
+
+Restoring a miRNA represses all of its targets at once. That is helpful if the
+targets are mostly oncogenes, and harmful if they are mostly tumour
+suppressors. For each miRNA this step computes
+
+$$\text{direction} = \frac{w_\text{onco} - w_\text{TSG}}{w_\text{onco} + w_\text{TSG}}$$
+
+where each target is weighted by the strength of its experimental support
+and by how dysregulated it is in the tumour. The value runs from **+1**
+(targets are all oncogenes, favourable) to **-1** (all tumour suppressors,
+unfavourable).
+
+```{r restoration}
+restoration <- tier2_restoration(cfg, data_dir, out_dir)
+```
+
+```{r restoration-top}
+restoration[order(-restoration$restoration_direction_weighted), ][1:15, ]
+```
+
+# 8. GO and KEGG annotation of the named candidates
+
+This step annotates the miRNAs named in the configuration
+(`r paste(cfg$candidates, collapse = ", ")`) with GO biological processes and
+KEGG pathways. It does not feed into the score. It is there to help interpret
+the candidates.
+
+::: network
+Network access: KEGG
+
+GO enrichment runs offline from `org.Hs.eg.db`. KEGG enrichment queries the
+KEGG REST service. Set `run_kegg: false` to skip it.
+:::
+
+```{r go-kegg}
+annot <- stage5_go_kegg(cfg, data_dir, out_dir, kegg = params$run_kegg)
+```
+
+```{r go-top}
+if (!is.null(annot$go))
+  head(annot$go[order(annot$go$p.adjust), c("miRNA", "Description", "Count", "p.adjust")], 15)
+```
+
+```{r kegg-top}
+if (!is.null(annot$kegg))
+  head(annot$kegg[order(annot$kegg$p.adjust), c("miRNA", "Description", "Count", "p.adjust")], 15)
+```
+
+# 9. Survival evidence from TCGA
+
+The last piece of evidence asks whether patients whose tumours keep higher
+levels of the miRNA live longer. For each miRNA, the step splits TCGA patients
+at the median expression and fits a Cox model. A hazard ratio (HR) below 1
+means higher expression goes with better survival.
+
+For colorectal cancer, the package ships a precomputed table for TCGA-COAD and
+TCGA-READ (572 patients), so you can skip the download:
+
+```{r survival-bundled}
+surv_file <- resolve_survival_file(cfg, out_dir)
+surv <- read.csv(surv_file)
+head(surv[order(surv$HR), ], 10)
+```
+
+## Optional: recompute survival from TCGA
+
+::: download
+External data: TCGA-COAD and TCGA-READ miRNA-seq plus clinical data (optional)
+
+This is only needed if you want to recompute the survival table yourself. Set
+`recompute_survival: true` to run it. `tcga_download()` uses `TCGAbiolinks` to
+fetch the miRNA expression quantification files and the clinical tables from
+the NCI Genomic Data Commons into `gdc_dir`. No login is needed.
+
+Keep `gdc_dir` **outside** OneDrive, Dropbox and other on-demand sync folders,
+because they can corrupt the many small files that are downloaded.
+:::
+
+```{r survival-recompute}
+if (isTRUE(params$recompute_survival)) {
+  gdc_dir <- path.expand(params$gdc_dir)
+  tcga_download(cfg, gdc_dir)
+  surv <- tier2_survival(cfg, data_dir, gdc_dir, out_dir)
+  surv_file <- file.path(out_dir, "survival_validation_colorectal.csv")
+} else {
+  message("recompute_survival is false: using the bundled table.")
+}
+```
+
+# 10. The unified score
+
+The four lines of evidence are combined into one score. Each is first turned
+into a percentile within the candidate pool:
+
+| Component | Weight | What it rewards |
+|---|---|---|
+| Core hallmark score (coverage x depth) | `r cfg$score$weights$core` | Targets hit many colorectal hallmarks, strongly |
+| Breadth percentile | `r cfg$score$weights$breadth` | Targets enrich hallmarks broadly |
+| Restoration direction | `r cfg$score$weights$restoration` | Targets are mostly oncogenes |
+| Survival (lower HR) | `r cfg$score$weights$survival` | Higher expression, longer survival |
+
+A miRNA with no survival estimate gets a neutral 0.5 for that component, and
+is flagged in `survival_imputed`.
+
+```{r score}
+scores <- compute_unified_score(cfg, data_dir, out_dir, survival_file = surv_file)
+```
+
+The top 20 candidates:
+
+```{r score-top}
+head(scores[, c("rank_unified", "miRNA", "unified_score", "core_score",
+                "breadth_percentile", "restoration_direction_weighted", "HR",
+                "survival_imputed", "flagged_by")], 20)
+```
+
+Where the configured candidates rank:
+
+```{r score-candidates}
+scores[scores$miRNA %in% cfg$candidates,
+       c("rank_unified", "miRNA", "unified_score", "core_score",
+         "restoration_direction_weighted", "HR")]
+```
+
+```{r score-plot, fig.width = 7, fig.height = 5}
+top20 <- head(scores, 20)
+op <- par(mar = c(4, 9, 1, 1))
+barplot(rev(top20$unified_score), names.arg = rev(top20$miRNA), horiz = TRUE,
+        las = 1, cex.names = 0.8, xlab = "Unified score",
+        col = ifelse(rev(top20$miRNA) %in% cfg$candidates, "#d9822b", "grey70"))
+par(op)
+```
+
+# 11. How sensitive is the ranking to the Stage 3 filter?
+
+The Stage 3 cut-off (tumour median of at least `r cfg$stage3$min_median`) is
+a judgement call. `stage3_sensitivity()` reruns Stages 3 and 4 and the score
+under several alternative filters, so you can see whether the top candidates
+depend on that choice.
+
+```{r sensitivity}
+sens <- stage3_sensitivity(cfg, data_dir, out_dir, survival_file = surv_file)
+head(sens)
+```
+
+# 12. Where the results are
+
+Every step wrote its output to disk:
+
+```{r outputs}
+list.files(out_dir, recursive = TRUE)
+list.files(file.path(data_dir, "processed"))
+```
+
+The same analysis is also available as a single call, or from the command line:
+
+```r
+run_pipeline("colorectal", data_dir = data_dir, out_dir = out_dir)
+```
+```sh
+mirna-pipeline run --tissue colorectal --data-dir crc_tutorial/data --out-dir crc_tutorial/results
+```
+
+[^menyhart]: Menyhart O, Kothalawala WJ, Győrffy B. A gene set enrichment analysis for cancer hallmarks. *J Pharm Anal*. 2025;15(5):101065. [doi:10.1016/j.jpha.2024.101065](https://doi.org/10.1016/j.jpha.2024.101065)
+
+# Session information
+
+```{r session}
+sessionInfo()
+```

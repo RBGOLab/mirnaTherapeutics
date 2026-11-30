@@ -1,0 +1,8 @@
+.Rproj.user
+.Rhistory
+.RData
+*.Rcheck/
+*.tar.gz
+crc_tutorial/
+analysis.html
+analysis_files/

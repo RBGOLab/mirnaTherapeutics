@@ -1,0 +1,8 @@
+tissue: colorectal
+label: Colorectal
+dbdemc_cancer_types: ["colon cancer", "colorectal cancer"]
+oncodb_table: COAD_expression.csv
+tcga_projects: ["TCGA-COAD", "TCGA-READ"]
+hallmark_preset: Colorectal
+candidates: ["hsa-miR-145-5p", "hsa-miR-139-5p", "hsa-miR-375"]
+survival_bundled: survival_colorectal_tcga.csv   # precomputed TCGA-COAD/READ Cox table (see ?resolve_survival_file)

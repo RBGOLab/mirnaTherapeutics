@@ -1,0 +1,17 @@
+ExperimentID	Species	miRBaseID	logFC	Pvalue	adjPvalue	AveExpr	SourceDataID
+E1	Homo sapiens	hsa-miR-down	-2.5	1e-04	0.001	5	D1
+E2	Homo sapiens	hsa-miR-down	-2.5	1e-04	0.001	5	D2
+E3	Homo sapiens	hsa-miR-down	-2.5	1e-04	0.001	5	D3
+E4	Homo sapiens	hsa-miR-down	-2.5	1e-04	0.001	5	D4
+E1b	Homo sapiens	hsa-miR-down	-0.1	0.9	1	5	D1
+E1	Homo sapiens	hsa-miR-up	3	1e-04	0.001	5	D1
+E2	Homo sapiens	hsa-miR-up	3	1e-04	0.001	5	D2
+E3	Homo sapiens	hsa-miR-up	3	1e-04	0.001	5	D3
+E4	Homo sapiens	hsa-miR-up	3	1e-04	0.001	5	D4
+E5	Homo sapiens	hsa-miR-up	-2	1e-06	1e-05	5	D5
+E6	Homo sapiens	hsa-miR-up	-2	1e-06	1e-05	5	D6
+E1	Homo sapiens	hsa-miR-single	-3	1e-05	1e-04	5	D1
+E1	Homo sapiens	hsa-miR-mixed	-2	1e-04	0.001	5	D1
+E2	Homo sapiens	hsa-miR-mixed	-2	1e-04	0.001	5	D2
+E3	Homo sapiens	hsa-miR-mixed	2	1e-04	0.001	5	D3
+E4	Homo sapiens	hsa-miR-mixed	2	1e-04	0.001	5	D4

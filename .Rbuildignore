@@ -1,0 +1,13 @@
+^.*\.Rproj$
+^\.Rproj\.user$
+^README\.Rmd$
+^\.git$
+^\.gitignore$
+^data-raw$
+^\.lintr$
+^\.github$
+^analysis\.Rmd$
+^analysis\.html$
+^analysis_files$
+^crc_tutorial$
+^LICENSE\.md$

@@ -1,0 +1,9 @@
+tissue: ovarian
+label: Ovarian
+dbdemc_cancer_types: ["ovarian cancer"]
+oncodb_table: OV_expression.csv
+tcga_projects: ["TCGA-OV"]
+hallmark_preset: Ovarian
+candidates: ["hsa-miR-146a-5p", "hsa-miR-204-5p", "hsa-miR-29b-3p",
+             "hsa-miR-34a-5p", "hsa-miR-98-5p", "hsa-miR-28-5p"]
+survival_file: survival_validation_ovarian.csv   # in <out>; written by the survival step

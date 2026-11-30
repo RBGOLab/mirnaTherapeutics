@@ -1,0 +1,21 @@
+# Default parameters for the miRNA therapeutic selection pipeline.
+# A tissue file or --config file may override any of them.
+stage1:
+  min_datasets: 2          # miRNA must be assayed in >= 2 independent datasets
+  logfc_down: -1           # median logFC must be below this, and per-dataset down vote
+  padj: 0.05               # combined (Stouffer, BH) FDR cutoff
+  sig_padj: 0.05           # per-dataset significance for the up/down vote
+  logfc_up: 1              # per-dataset logFC above this counts as an up vote
+  min_mirna_count: 0       # no assay-breadth criterion
+  experimental_design: "cancer vs normal"
+stage2:
+  keep_sources: [mirecords, mirtarbase]
+  chunk: 10
+stage3:
+  min_median: 10           # tumour median expression filter on targets
+tier2:
+  confidence_weights: {high: 3, medium: 1.5, low: 1}
+  fallback_weight: 0.1
+  neglog10_fdr_cap: 50
+score:
+  weights: {core: 0.5, breadth: 0.3, restoration: 0.1, survival: 0.1}

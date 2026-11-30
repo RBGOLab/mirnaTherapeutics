@@ -1,0 +1,8 @@
+ExperimentID	SourceDataID	CancerType	CancerSubtype	ExperimentalDesign	SampleCase	SampleControl	NumberOfCase	NumberOfControl	miRNAcount	numberUp	numberDown	QuantificationSoftware	Species	Cellline
+E1	D1	ovarian cancer	null	cancer vs normal	tumour	normal	20	20	500	10	10	limma	Homo sapiens	null
+E1b	D1	ovarian cancer	null	cancer vs normal	tumour	normal	5	5	500	10	10	limma	Homo sapiens	null
+E2	D2	ovarian cancer	null	cancer vs normal	tumour	normal	20	20	500	10	10	limma	Homo sapiens	null
+E3	D3	ovarian cancer	null	cancer vs normal	tumour	normal	20	20	500	10	10	limma	Homo sapiens	null
+E4	D4	ovarian cancer	null	cancer vs normal	tumour	normal	20	20	500	10	10	limma	Homo sapiens	null
+E5	D5	ovarian cancer	null	high grade vs low grade	tumour	normal	20	20	500	10	10	limma	Homo sapiens	null
+E6	D6	ovarian cancer	null	cancer vs normal	tumour	normal	20	20	500	10	10	limma	Homo sapiens	SKOV3

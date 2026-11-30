@@ -1,0 +1,144 @@
+---
+title: "Getting started with mirnaTherapeutics"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with mirnaTherapeutics}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(mirnaTherapeutics)
+```
+
+`mirnaTherapeutics` selects **miRNA-replacement** candidates for a cancer type: miRNAs
+that are consistently *lost* in the tumour, whose restoration would hit many cancer
+hallmarks through genes the tumour actually expresses. It packages the whole analysis
+as functions plus a `mirna-pipeline` command-line tool.
+
+This vignette runs entirely on a tiny **synthetic** dataset that ships with the
+package, so it needs no downloads. The real analysis needs the reference data
+described in the README.
+
+## The steps
+
+```{r steps}
+pipeline_steps()
+```
+
+| Step | What it does |
+|------|--------------|
+| `stage1` | Amalgamate independent tumour-vs-normal dbDEMC datasets and keep **consistently down-regulated** miRNAs |
+| `stage2` | Experimentally validated targets (multiMiR) |
+| `stage3` | Keep targets expressed in the tumour (OncoDB median expression) |
+| `stage4` | Hallmark over-representation of each miRNA's targets |
+| `restoration` | Do the targets skew toward oncogenes (good) or tumour suppressors (bad)? |
+| `go-kegg` | GO and KEGG annotation of the candidates |
+| `survival` | TCGA Cox hazard ratio for each miRNA |
+| `score` | Combine everything into the unified score |
+| `sensitivity` | How much does the ranking depend on the Stage 3 filter? |
+
+## Configuring a tissue
+
+Each cancer type is a small YAML file. Two are packaged:
+
+```{r config}
+available_tissues()
+cfg <- load_config("ovarian")
+cfg$dbdemc_cancer_types
+cfg$stage1$min_datasets
+```
+
+Any parameter can be overridden with a user YAML (`load_config("ovarian", "my.yml")`)
+and a new cancer is just a new tissue file (see the README).
+
+## Stage 1 on the example data
+
+`example_data_dir()` builds a data folder from the bundled synthetic dbDEMC tables. They
+contain seven experiments and five miRNAs, constructed so that each Stage 1 rule has
+something to catch.
+
+```{r stage1}
+d <- example_data_dir()
+res <- stage1_build_de_mirnas(cfg, d, out_dir = file.path(d, "results"), verbose = FALSE)
+
+# the amalgamated evidence for every miRNA
+res$amalgamated[, c("miRNA", "n_datasets", "n_sig_down", "n_sig_up", "median_lfc")]
+
+# only one passes the gate
+res$gated$miRNA
+```
+
+`hsa-miR-up` is lost from the pool even though two within-tumour and cell-line
+experiments make it *look* down-regulated: those experiments are not tumour-vs-normal
+tissue comparisons, and the experiments that are show it is **up** in tumour. Restoring
+a miRNA that tumours over-express would be the wrong therapy, which is why Stage 1
+excludes such contrasts and applies a direction-consensus rule.
+
+```{r excluded}
+res$excluded[, c("ExperimentID", "exclusion_reason")]
+```
+
+## Scoring hallmark enrichment
+
+Stage 4 produces one row per miRNA and hallmark. `example_enrichment` has the same
+shape for four made-up miRNAs.
+
+```{r index}
+index <- compute_therapeutic_index(example_enrichment, preset_name = "Ovarian")
+index[, c("miRNA", "coverage_score", "depth_score", "core_score",
+          "breadth_percentile", "flagged_by")]
+```
+
+The **core score** (coverage x depth) rewards strong, concentrated enrichment; the
+**breadth** percentile catches miRNAs that are modestly enriched across many hallmarks
+and would score zero on the core test. `flagged_by` says which path surfaced each one.
+
+The unified score combines these with restoration direction and survival, using the
+weights in the configuration:
+
+```{r unified}
+cfg$score$weights |> unlist()
+
+evidence <- data.frame(
+  miRNA = index$miRNA,
+  core_score = index$core_score,
+  breadth_percentile = index$breadth_percentile,
+  restoration_direction_weighted = c(0.7, 0.2, -0.3, 0.1),  # +1 oncogene-skewed = favourable
+  HR = c(0.7, NA, 1.3, 0.9)                                  # NA = no survival data
+)
+add_unified_score(evidence, cfg$score$weights)[
+  , c("miRNA", "unified_score", "survival_imputed")]
+```
+
+Missing survival is imputed at the neutral percentile (0.5) and flagged rather than
+dropped.
+
+## Running the real pipeline
+
+With real reference data in place (see the README for the folder layout), one command
+runs every step for a tissue:
+
+```sh
+mirna-pipeline check-data --data-dir data
+mirna-pipeline run --tissue ovarian --data-dir data
+```
+
+or from R:
+
+```{r real, eval = FALSE}
+run_pipeline("ovarian", data_dir = "data")
+```
+
+Put the command on your `PATH` once with:
+
+```{r cli, eval = FALSE}
+install_cli()
+```
+
+## About the survival evidence
+
+Ovarian uses survival computed with `mirna-pipeline survival`. **Colorectal uses a
+precomputed table bundled with the package** (TCGA-COAD/READ, n = 572). To use fresh
+values instead, run `survival` and pass the result to `score` with `--survival-file`.

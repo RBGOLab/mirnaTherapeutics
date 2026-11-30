@@ -1,0 +1,38 @@
+Package: mirnaTherapeutics
+Type: Package
+Title: miRNA Therapeutic Selection Pipeline
+Version: 0.1.0
+Authors@R: person("Luke", "Golby", email = "l.j.golby@swansea.ac.uk", role = c("aut", "cre"))
+Description: Selects miRNA-replacement therapeutic candidates for a cancer type.
+    Stage 1 amalgamates independent tumour-vs-normal dbDEMC datasets into a
+    direction-consistent pool of down-regulated miRNAs; later stages add
+    validated targets, tumour expression filtering, hallmark enrichment,
+    oncogene/tumour-suppressor restoration direction, TCGA survival evidence and
+    a unified score. Ships with a 'mirna-pipeline' command-line tool.
+License: MIT + file LICENSE
+URL: https://github.com/RBGOLab/mirnaTherapeutics
+BugReports: https://github.com/RBGOLab/mirnaTherapeutics/issues
+Encoding: UTF-8
+Language: en-GB
+LazyData: true
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+Depends: R (>= 4.2.0)
+Imports:
+    dplyr,
+    optparse,
+    readr,
+    rlang,
+    yaml
+Suggests:
+    clusterProfiler,
+    multiMiR,
+    org.Hs.eg.db,
+    survival,
+    TCGAbiolinks,
+    testthat (>= 3.0.0),
+    knitr,
+    rmarkdown,
+    withr
+VignetteBuilder: knitr
+Config/testthat/edition: 3
